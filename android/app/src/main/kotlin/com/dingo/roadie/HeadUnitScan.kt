@@ -46,6 +46,24 @@ object HeadUnitScan {
         fun h(t: String) = out.append("\n== $t ==\n")
         val pm = ctx.packageManager
 
+        // First, so one photo shows it: names in the Bluetooth app's code that
+        // look like commands (what Roadie would send to play / pause / skip).
+        h("Possible commands")
+        val btApps = try {
+            @Suppress("DEPRECATION")
+            pm.getInstalledPackages(0).filter { p -> deepWords.any { p.packageName.lowercase().contains(it) } && p.packageName != ctx.packageName }
+        } catch (e: Exception) { emptyList<PackageInfo>() }
+        val cmd = Regex("cmd|command|ctrl|control|key|next|prev|play|pause|avrcp", RegexOption.IGNORE_CASE)
+        for (p in btApps.take(6)) {
+            val src = p.applicationInfo?.sourceDir ?: continue
+            val found = dexStrings(src).filter { it.length in 4..60 && !it.contains(' ') && cmd.containsMatchIn(it) &&
+                (it.startsWith("com.") || it.startsWith("android.bluetooth") || Regex("^[a-z_]+$").matches(it) || Regex("^[A-Z_]+$").matches(it)) &&
+                !it.startsWith("com.android.internal") }.distinct()
+            if (found.isEmpty()) continue
+            out.append("# ${p.packageName}\n")
+            found.take(80).forEach { out.append("  $it\n") }
+        }
+
         h("Device")
         out.append("${Build.MANUFACTURER} ${Build.MODEL} · board ${Build.BOARD} · hardware ${Build.HARDWARE}\n")
         out.append("Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT}) · ${Build.DISPLAY}\n")

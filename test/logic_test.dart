@@ -1,3 +1,4 @@
+import 'package:roadie/core/phone.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roadie/core/library.dart';
 import 'package:roadie/core/metadata.dart';
@@ -149,5 +150,20 @@ void main() {
     expect(s.track, 5);
     expect(s.disc, 2);
     expect(s.artist, 'Unknown artist');
+  });
+  test('head unit Bluetooth report: playing while reports keep coming', () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = PhoneTrack.fromBroadcast({
+      'action': 'mtc',
+      'title': 'Free',
+      'artist': 'Parcels',
+      'album': 'Day/Night',
+      'at': now,
+    });
+    expect(fresh.title, 'Free');
+    expect(fresh.artist, 'Parcels');
+    expect(fresh.playing, isTrue);
+    final quiet = PhoneTrack.fromBroadcast({'action': 'mtc', 'title': 'Free', 'at': now - 5000});
+    expect(quiet.playing, isFalse);
   });
 }

@@ -314,41 +314,44 @@ class _PlayerState extends State<_Player> {
             ],
           ),
         );
-        final seek = Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 6,
-                thumbShape: RoundSliderThumbShape(enabledThumbRadius: t.canSeek ? 9 : 0),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
-                disabledActiveTrackColor: cs.primary,
-                disabledInactiveTrackColor: cs.onSurface.withValues(alpha: 0.15),
-              ),
-              child: Slider(
-                value: frac.clamp(0.0, 1.0),
-                onChanged: t.canSeek ? (v) => setState(() => _dragging = v) : null,
-                onChangeEnd: t.canSeek
-                    ? (v) {
-                        unawaited(link.seek(dur * v));
-                        setState(() => _dragging = null);
-                      }
-                    : null,
-              ),
-            ),
-            if (dur > Duration.zero)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Row(
-                  children: [
-                    Text(clock(_dragging == null ? pos : dur * _dragging!), style: _figures(cs)),
-                    const Spacer(),
-                    Text(clock(dur), style: _figures(cs)),
-                  ],
-                ),
-              ),
-          ],
-        );
+        // No position reported (the head unit's own Bluetooth): no bar.
+        final Widget seek = dur == Duration.zero
+            ? const SizedBox(height: 8)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 6,
+                      thumbShape: RoundSliderThumbShape(enabledThumbRadius: t.canSeek ? 9 : 0),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
+                      disabledActiveTrackColor: cs.primary,
+                      disabledInactiveTrackColor: cs.onSurface.withValues(alpha: 0.15),
+                    ),
+                    child: Slider(
+                      value: frac.clamp(0.0, 1.0),
+                      onChanged: t.canSeek ? (v) => setState(() => _dragging = v) : null,
+                      onChangeEnd: t.canSeek
+                          ? (v) {
+                              unawaited(link.seek(dur * v));
+                              setState(() => _dragging = null);
+                            }
+                          : null,
+                    ),
+                  ),
+                  if (dur > Duration.zero)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        children: [
+                          Text(clock(_dragging == null ? pos : dur * _dragging!), style: _figures(cs)),
+                          const Spacer(),
+                          Text(clock(dur), style: _figures(cs)),
+                        ],
+                      ),
+                    ),
+                ],
+              );
         final transport = Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -385,9 +388,7 @@ class _PlayerState extends State<_Player> {
           ],
         );
         final via = Text(
-          link.controlVia(t) == PhoneVia.keys && t.via != PhoneVia.broadcast
-              ? t.via.label
-              : '${t.via.label}${t.via == PhoneVia.broadcast ? ' · buttons as media keys' : ''}',
+          t.via == PhoneVia.broadcast ? 'Through the head unit\'s Bluetooth' : t.via.label,
           style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
         );
         if (wide) {

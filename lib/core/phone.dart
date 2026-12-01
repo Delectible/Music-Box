@@ -83,7 +83,11 @@ class PhoneTrack {
     duration: _ms(m['duration']),
     position: _ms(m['position']),
     at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0),
-    playing: m['playing'] == true,
+    // The head unit's Bluetooth app repeats its report about once a second
+    // while the phone plays and goes quiet on pause: recent means playing.
+    playing: m['action'] == 'mtc'
+        ? DateTime.now().millisecondsSinceEpoch - ((m['at'] as num?)?.toInt() ?? 0) < 3000
+        : m['playing'] == true,
     actions: 0,
     art: null,
   );
@@ -132,8 +136,11 @@ class PhoneLink extends ChangeNotifier {
   List<PhoneBrowser> browsers = const [];
   String? browserApp;
   String browserState = 'off';
-  PhoneTrack? broadcast;
+  Map<Object?, Object?>? _broadcast;
+  PhoneTrack? get broadcast => _broadcast == null ? null : PhoneTrack.fromBroadcast(_broadcast!);
   String broadcastRaw = '';
+  Timer? _stale;
+  bool _wasPlaying = false;
   Map<String, Object?> bluetooth = const {};
   List<PhoneApp> apps = const [];
 
@@ -207,7 +214,8 @@ class PhoneLink extends ChangeNotifier {
     browserState = (br['state'] as String?) ?? 'off';
     final b = m['broadcast'];
     if (b is Map) {
-      broadcast = PhoneTrack.fromBroadcast(b);
+      _broadcast = b;
+      _watchStale();
       broadcastRaw = '${b['action']}: ${b['extras'] ?? ''}';
     }
     bluetooth = ((m['bluetooth'] as Map?) ?? const {}).cast<String, Object?>();
@@ -215,6 +223,18 @@ class PhoneLink extends ChangeNotifier {
     final t = current;
     if (t != null && t.art == null && t.hasInfo) unawaited(_findCover(t));
     notifyListeners();
+  }
+
+  /// Notices the reports stopping (paused) without a new message.
+  void _watchStale() {
+    _wasPlaying = broadcast?.playing ?? false;
+    _stale ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      final now = broadcast?.playing ?? false;
+      if (now != _wasPlaying) {
+        _wasPlaying = now;
+        notifyListeners();
+      }
+    });
   }
 
   /// Without notification access, link straight to the Bluetooth app's

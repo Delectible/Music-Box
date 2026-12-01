@@ -321,10 +321,52 @@ object Phone : EventChannel.StreamHandler {
         BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
     )
 
+    // The MTC platform's Bluetooth app (Dasaita and others) announces the
+    // phone's song about once a second while it plays:
+    //   com.microntek.bt.report       music_info = "title\nartist\nalbum", bt_state, connect_state
+    //   com.microntek.btmusic.report  type = music.title / music.albunm (sic), value
+    private val mtcInfo = mutableMapOf<String, Any?>()
+
+    @Suppress("DEPRECATION")
+    private fun mtc(action: String, x: Bundle): Boolean {
+        val now = System.currentTimeMillis()
+        var music = false
+        when (action) {
+            "com.microntek.bt.report" -> {
+                x.getString("music_info")?.let { info ->
+                    val lines = info.split('\n').map { it.trim() }
+                    mtcInfo["title"] = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
+                    mtcInfo["artist"] = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
+                    mtcInfo["album"] = lines.getOrNull(2)?.takeIf { it.isNotEmpty() }
+                    music = true
+                }
+                x.get("bt_state")?.let { mtcInfo["btState"] = it.toString() }
+                x.get("connect_state")?.let { mtcInfo["connected"] = it.toString() == "1" }
+                x.get("connect_avstate")?.let { mtcInfo["audio"] = it.toString() == "1" }
+            }
+            "com.microntek.btmusic.report" -> {
+                val v = x.get("value")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                when (x.getString("type")) {
+                    "music.title" -> { if (mtcInfo["title"] == null) mtcInfo["title"] = v; music = true }
+                    else -> music = true
+                }
+            }
+            else -> return false
+        }
+        if (music) mtcInfo["at"] = now
+        lastBroadcast = mtcInfo.toMap() + mapOf(
+            "action" to "mtc",
+            "extras" to "bt_state=${mtcInfo["btState"]} connected=${mtcInfo["connected"]} audio=${mtcInfo["audio"]}",
+        )
+        push()
+        return true
+    }
+
     private fun listenBroadcasts() {
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 val extras = i.extras ?: Bundle()
+                if (i.action?.startsWith("com.microntek.") == true && mtc(i.action!!, extras)) return
                 val out = mutableMapOf<String, Any?>("action" to i.action, "at" to System.currentTimeMillis())
                 fun s(vararg keys: String) = keys.firstNotNullOfOrNull { k -> extras.get(k)?.toString()?.takeIf { it.isNotBlank() } }
                 @Suppress("DEPRECATION")

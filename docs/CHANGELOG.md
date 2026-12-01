@@ -323,6 +323,14 @@
     their manifests and code, system properties, system services and
     settings; then Listen logs every one of those broadcasts heard while
     the phone plays and skips. Copy or save to a file. (0.5.2)
+84. The scan found it: the head unit's Bluetooth app (MTC platform)
+    announces the phone's song about once a second while it plays
+    (com.microntek.bt.report music_info = title / artist / album;
+    com.microntek.btmusic.report). The phone screen now shows that song,
+    artist, album and a cover looked up online, playing while the reports
+    keep coming and paused when they stop. The scan now lists the
+    Bluetooth app's likely command names first, to find working controls
+    next. (0.5.3)
 
 ## Ideas
 
