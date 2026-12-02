@@ -54,6 +54,23 @@ jobs:
           else
             echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: signing with the public test key."
           fi
+      # The sideloaded APK is signed with Android's public platform test key,
+      # so "test-keys" car head units grant it system powers (car Bluetooth
+      # mode). Downloaded from Android's source (the frozen Android 10 copy)
+      # and checked against its known fingerprint; never kept in the repo.
+      - name: Fetch Android's public platform test key
+        run: |
+          base=https://android.googlesource.com/platform/build/+/refs/heads/android10-release/target/product/security
+          k="$RUNNER_TEMP/platform"
+          curl -sSf "$base/platform.pk8?format=TEXT" | base64 -d > "$k.pk8"
+          curl -sSf "$base/platform.x509.pem?format=TEXT" | base64 -d > "$k.pem"
+          want=C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1:1F:51:19:2A:B8
+          got=$(openssl x509 -in "$k.pem" -noout -fingerprint -sha256 | cut -d= -f2)
+          [ "$got" = "$want" ] || { echo "::error::Platform test key fingerprint differs: $got"; exit 1; }
+          openssl pkcs8 -inform DER -nocrypt -in "$k.pk8" -out "$k.key"
+          openssl pkcs12 -export -in "$k.pem" -inkey "$k.key" -name platform -out "$k.p12" -passout pass:android
+          rm "$k.pk8" "$k.key"
+          echo "ROADIE_PLATFORM_KEYSTORE=$k.p12" >> "$GITHUB_ENV"
       # versionCode = run number, so every build is newer than the last (Play
       # refuses to take the same versionCode twice; the app's updater compares
       # it with the build-<n> tag). Only the APK can install its own updates.

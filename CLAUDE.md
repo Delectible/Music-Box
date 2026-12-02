@@ -45,10 +45,11 @@ Same workflow as Sisyphus and Darkroom (Delectible/...).
 
 - Changing `com.dingo.roadie`; deleting `AndroidManifest.xml`,
   `android/app/build.gradle.kts` or `MainActivity.kt`.
-- Committing signing keys (only the public test keys are in the repo:
-  `android/app/roadie-test.jks`, and `android/app/aosp-platform-test.jks`,
-  Android's own public platform test key that signs the sideloaded APK so
-  "test-keys" head units grant it system powers for car Bluetooth mode).
+- Committing signing keys (only the public test key
+  `android/app/roadie-test.jks` is in the repo). The sideloaded APK is
+  signed with Android's public platform test key, downloaded and
+  fingerprint-checked by CI at build time, so "test-keys" head units grant
+  it system powers for car Bluetooth mode.
 
 ## Checks
 

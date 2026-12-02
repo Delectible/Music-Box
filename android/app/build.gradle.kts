@@ -33,6 +33,7 @@ android {
     // decoded to ROADIE_KEYSTORE by the workflow). Without it they use the
     // public test key, so every test build installs over the last one.
     val uploadKeystore = System.getenv("ROADIE_KEYSTORE")?.takeIf { it.isNotBlank() }
+    val platformKeystore = System.getenv("ROADIE_PLATFORM_KEYSTORE")?.takeIf { it.isNotBlank() }
     signingConfigs {
         create("test") {
             storeFile = file("roadie-test.jks")
@@ -45,8 +46,10 @@ android {
         // build number) treat an app signed with it as part of the system,
         // and grant the protected permissions Roadie's Bluetooth mode uses.
         // Elsewhere it's just another signature. Public, not a secret.
+        // CI downloads it from Android's source and checks its fingerprint
+        // (build-apk.yml); it's never in the repo.
         create("platform") {
-            storeFile = file("aosp-platform-test.jks")
+            storeFile = file(platformKeystore ?: "missing-platform-key.p12")
             storePassword = "android"
             keyAlias = "platform"
             keyPassword = "android"
@@ -74,7 +77,7 @@ android {
             // build keeps the upload key.
             signingConfig = signingConfigs.getByName(
                 when {
-                    sideload -> "platform"
+                    sideload && platformKeystore != null -> "platform"
                     uploadKeystore != null -> "upload"
                     else -> "test"
                 },
