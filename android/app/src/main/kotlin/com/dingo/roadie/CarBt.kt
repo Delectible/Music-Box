@@ -257,7 +257,7 @@ object CarBt {
         val m = interfaceMethods(obj).firstOrNull { it.name == name && it.parameterTypes.size == args.size }
             ?: return "no $name with ${args.size} arguments"
         return try {
-            val parsed = m.parameterTypes.mapIndexed { i, t ->
+            val parsed: List<Any> = m.parameterTypes.mapIndexed<Class<*>, Any> { i, t ->
                 val a = args[i]
                 when (t) {
                     Int::class.java -> a.toInt(); Long::class.java -> a.toLong(); Boolean::class.java -> a.toBoolean()
