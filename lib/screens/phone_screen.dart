@@ -12,6 +12,7 @@ import '../core/scope.dart';
 import '../core/theme.dart';
 import '../widgets/art.dart';
 import '../widgets/controls.dart';
+import 'bt_lab_screen.dart';
 
 void openPhone(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneScreen()));
@@ -25,9 +26,9 @@ class PhoneButton extends StatelessWidget {
     final link = PhoneLink.instance;
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: link,
+      listenable: Listenable.merge([link, AppScope.of(context).settings]),
       builder: (context, _) {
-        if (!link.supported) return const SizedBox.shrink();
+        if (!link.supported || !AppScope.of(context).settings.carBluetooth) return const SizedBox.shrink();
         final t = link.current;
         final on = t != null && t.playing;
         return IconButton(
@@ -435,257 +436,98 @@ class _PlayerState extends State<_Player> {
       TextStyle(fontSize: 15, color: cs.onSurfaceVariant, fontFeatures: const [FontFeature.tabularFigures()]);
 }
 
-/// Every way of reaching the phone, best first, each with what it found.
+/// The phone's connection and the way in to the Lab: shown while nothing
+/// plays, and from the player's connection button.
 class _Setup extends StatelessWidget {
   final bool inSheet;
   const _Setup({super.key, this.inSheet = false});
-
-  static const adb =
-      'adb shell cmd notification allow_listener com.dingo.roadie/com.dingo.roadie.MediaListener';
 
   @override
   Widget build(BuildContext context) {
     final link = PhoneLink.instance;
     final cs = Theme.of(context).colorScheme;
+    final note = TextStyle(color: cs.onSurfaceVariant, fontSize: 15);
     return ListenableBuilder(
       listenable: link,
       builder: (context, _) {
-        final cur = link.current;
-        final using = cur?.via;
-        Widget step(int n, PhoneVia? via, String title, String detail, List<Widget> body, {bool ok = false}) {
-          final active = via != null && via == using;
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            color: active ? cs.primaryContainer : cs.surfaceContainerHigh,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 15,
-                        backgroundColor: ok || active ? cs.primary : cs.surfaceContainerHighest,
-                        child: ok || active
-                            ? Icon(Icons.check_rounded, size: 18, color: cs.onPrimary)
-                            : Text('$n', style: const TextStyle(fontWeight: FontWeight.w600)),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-                      ),
-                      if (active)
-                        Chip(
-                          label: const Text('In use'),
-                          visualDensity: VisualDensity.compact,
-                          backgroundColor: cs.primary,
-                          labelStyle: TextStyle(color: cs.onPrimary),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 42),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(detail, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14)),
-                        const SizedBox(height: 8),
-                        ...body,
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        Widget pick(String title, String sub, bool selected, VoidCallback onTap) => ListTile(
-          contentPadding: EdgeInsets.zero,
-          minTileHeight: 56,
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: sub.isEmpty ? null : Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: Icon(
-            selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-            color: selected ? cs.primary : null,
+        final hu = link.headUnitPhone;
+        final t = link.broadcast;
+        Widget row(IconData icon, String text, bool ok) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            children: [
+              Icon(icon, color: ok ? cs.primary : cs.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(child: Text(text, style: const TextStyle(fontSize: 17))),
+            ],
           ),
-          onTap: onTap,
         );
-
-        String trackLine(PhoneTrack s) => [
-          if (s.playing) 'Playing',
-          if (s.title.isNotEmpty) s.title,
-          if (s.artist.isNotEmpty) s.artist,
-        ].join(' · ');
-
-        final sessions = link.sessions.where((s) => s.via == PhoneVia.session).toList();
-        final browsed = link.sessions.where((s) => s.via == PhoneVia.browser).firstOrNull;
-        final note = TextStyle(color: cs.onSurfaceVariant, fontSize: 14);
-
         return ListView(
           padding: EdgeInsets.fromLTRB(20, inSheet ? 0 : 8, 20, 24),
           children: [
-            if (!inSheet) ...[
-              Text(
-                'Play music on your phone through the car\'s Bluetooth, and Roadie shows it here with '
-                'its controls. Try these from the top; the first that works is used.',
-                style: TextStyle(fontSize: 16, color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 16),
-            ] else
+            if (inSheet)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
                 child: Text('Connection', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+              )
+            else ...[
+              Text(
+                'Play music on your phone through the car\'s Bluetooth and it shows here, like Roadie\'s own '
+                'music.',
+                style: TextStyle(fontSize: 16, color: cs.onSurfaceVariant),
               ),
-            step(
-              1,
-              PhoneVia.session,
-              'Media sessions',
-              'Best: song, artist, album, cover, position and every button, from any app '
-                  '(the Bluetooth app, or others on this screen). Android calls the permission '
-                  '"notification access"; Roadie only reads what\'s playing.',
-              [
-                if (!link.access) ...[
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-                    onPressed: () async {
-                      final ok = await link.openAccess();
-                      if (!ok && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('This head unit hides that setting: see below.')),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.lock_open_rounded),
-                    label: const Text('Allow access'),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('If the setting is missing, from a computer run:', style: note),
-                  const SizedBox(height: 4),
-                  const SelectableText(adb, style: TextStyle(fontFamily: 'monospace', fontSize: 13)),
-                ] else if (sessions.isEmpty)
-                  Text('Allowed. Nothing playing yet: start something on the phone.', style: note)
-                else
-                  for (final s in sessions)
-                    pick(s.label, trackLine(s), cur?.key == s.key, () => link.choose(s.key)),
-              ],
-              ok: link.access,
-            ),
-            step(
-              2,
-              PhoneVia.browser,
-              'Direct link',
-              'Connects straight to an app\'s player: full info and buttons, no permission. '
-                  'Pick the Bluetooth music app if it\'s listed.',
-              [
-                if (link.browsers.isEmpty)
-                  Text('No app here offers one.', style: note)
-                else ...[
-                  for (final b in link.browsers)
-                    pick(
-                      b.label,
-                      link.browserApp == b.app
-                          ? '${link.browserState}${browsed != null ? ' · ${trackLine(browsed)}' : ''}'
-                          : b.app,
-                      link.browserApp == b.app,
-                      () => link.link(link.browserApp == b.app ? null : b),
-                    ),
-                ],
-              ],
-              ok: browsed != null,
-            ),
-            step(
-              3,
-              PhoneVia.broadcast,
-              'Track broadcasts',
-              'Some Bluetooth apps announce each new song. '
-                  'Info only; the buttons go as media keys.',
-              [
-                Text(
-                  link.broadcastRaw.isEmpty ? 'None heard yet.' : 'Last heard: ${link.broadcastRaw}',
-                  style: note,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-            step(
-              4,
-              null,
-              'Media keys',
-              'Sends play / pause / skip to whatever is playing, like a steering '
-                  'wheel button. Buttons only; try them now:',
-              [
-                Row(
+              const SizedBox(height: 16),
+            ],
+            Card(
+              color: cs.surfaceContainerHigh,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    BigIconButton(
-                      icon: Icons.skip_previous_rounded,
-                      size: 56,
-                      onTap: () => link.key('previous'),
+                    row(
+                      hu?.connected == true ? Icons.phone_android_rounded : Icons.phonelink_off_rounded,
+                      hu == null
+                          ? 'Waiting to hear from the head unit\'s Bluetooth'
+                          : (hu.connected ? 'Phone connected' : 'No phone connected'),
+                      hu?.connected == true,
                     ),
-                    BigIconButton(icon: Icons.play_arrow_rounded, size: 56, onTap: () => link.key('toggle')),
-                    BigIconButton(icon: Icons.skip_next_rounded, size: 56, onTap: () => link.key('next')),
+                    if (hu != null)
+                      row(Icons.speaker_rounded, hu.audio ? 'Phone audio on' : 'Phone audio off', hu.audio),
+                    row(
+                      t?.playing == true ? Icons.play_circle_rounded : Icons.pause_circle_rounded,
+                      t == null || !t.hasInfo ? 'Nothing playing yet' : '${t.title} · ${t.artist}',
+                      t?.playing == true,
+                    ),
                   ],
                 ),
-              ],
+              ),
             ),
-            step(
-              5,
-              null,
-              'The head unit\'s own app',
-              'Open it to connect or start playback (then come back).',
-              [
-                if (link.apps.isEmpty)
-                  Text('None found.', style: note)
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final a in link.apps.take(8))
-                        ActionChip(
-                          avatar: Icon(
-                            a.bluetooth ? Icons.bluetooth_rounded : Icons.music_note_rounded,
-                            size: 18,
-                          ),
-                          label: Text(a.label),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                          onPressed: () => link.launch(a.app),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-            step(
-              6,
-              null,
-              'Scan the head unit',
-              'Looks for private ways this head unit\'s Bluetooth app talks (its own signals, services '
-                  'and settings) and listens while the phone plays, to find another way in.',
-              [
-                FilledButton.tonalIcon(
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                FilledButton.icon(
                   style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                  onPressed: () => openBtLab(context),
+                  icon: const Icon(Icons.science_rounded),
+                  label: const Text('Bluetooth lab'),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
                   onPressed: () => Navigator.of(
                     context,
                   ).push(MaterialPageRoute<void>(builder: (_) => const HeadUnitScanScreen())),
                   icon: const Icon(Icons.manage_search_rounded),
-                  label: const Text('Scan'),
+                  label: const Text('Scan the head unit'),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 16),
             Text(
-              'Bluetooth says',
-              style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurfaceVariant),
-            ),
-            const SizedBox(height: 4),
-            for (final l in link.bluetoothLines) Text(l, style: note),
-            const SizedBox(height: 12),
-            Text(
-              'Android doesn\'t let apps receive a phone\'s Bluetooth audio themselves, so the sound keeps '
-              'coming through the head unit\'s Bluetooth app; Roadie shows and controls it.',
+              'The lab tries every way this head unit allows: buttons, Bluetooth devices, the Bluetooth '
+              'app\'s own services and signals, and whether the sound passes through Android.',
               style: note,
             ),
           ],

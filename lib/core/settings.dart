@@ -332,6 +332,11 @@ class Settings extends ChangeNotifier {
   bool get vizSongTitle => _p.getBool('vizSongTitle') ?? true;
   set vizSongTitle(bool v) => _set('vizSongTitle', v);
 
+  /// Car Bluetooth mode: the phone's music through the head unit's
+  /// Bluetooth, shown and controlled in Roadie. Off on phones.
+  bool get carBluetooth => _p.getBool('carBluetooth') ?? false;
+  set carBluetooth(bool v) => _set('carBluetooth', v);
+
   /// Day & night: light from [dayStarts] to [nightStarts] (hours), then
   /// dark (or black with [nightBlack]).
   int get dayStarts => _p.getInt('dayStarts') ?? 7;

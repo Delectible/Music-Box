@@ -84,6 +84,22 @@ object Phone : EventChannel.StreamHandler {
                 }.start()
                 "listen" -> { HeadUnitScan.listen(ctx, call.argument<Boolean>("on") == true); result.success(true) }
                 "heard" -> result.success(HeadUnitScan.heard())
+                // Car Bluetooth Lab (CarBt.kt).
+                "privileges" -> result.success(CarBt.privileges(ctx) + mapOf("sessions" to CarBt.sessionsDirect(ctx)))
+                "grantListener" -> result.success(CarBt.grantListener(ctx))
+                "devices" -> { CarBt.start(ctx); result.success(CarBt.devices()) }
+                "connectDevice" -> result.success(CarBt.connect(call.argument<String>("address")!!, call.argument<Boolean>("on") == true))
+                "adapter" -> result.success(CarBt.setAdapter(call.argument<Boolean>("on") == true))
+                "avrcp" -> result.success(CarBt.avrcp(call.argument<String>("action")!!))
+                "inject" -> Thread { val r = CarBt.inject(call.argument<String>("action")!!); main.post { result.success(r) } }.start()
+                "sendBroadcast" -> result.success(CarBt.broadcast(ctx, call.argument<String>("action")!!,
+                    call.argument<Map<String, String>>("extras") ?: emptyMap()))
+                "services" -> Thread { val r = try { CarBt.services(ctx) } catch (e: Throwable) { emptyList() }; main.post { result.success(r) } }.start()
+                "bind" -> CarBt.bind(ctx, call.argument<String>("app")!!, call.argument<String>("service")!!, call.argument<String>("iface")) { result.success(it) }
+                "call" -> result.success(CarBt.call(call.argument<String>("key")!!, call.argument<String>("name")!!,
+                    call.argument<List<String>>("args") ?: emptyList()))
+                "screens" -> result.success(CarBt.screens(ctx))
+                "openScreen" -> result.success(CarBt.open(activity, call.argument<String>("app")!!, call.argument<String>("activity")!!))
                 "askBluetooth" -> {
                     val perm = "android.permission.BLUETOOTH_CONNECT"
                     val need = Build.VERSION.SDK_INT >= 31 &&
@@ -131,10 +147,12 @@ object Phone : EventChannel.StreamHandler {
     fun refresh() {
         if (!::ctx.isInitialized) return
         main.post {
-            if (hasAccess()) {
+            val control = ctx.checkSelfPermission("android.permission.MEDIA_CONTENT_CONTROL") ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (hasAccess() || control) {
                 try {
                     val msm = ctx.getSystemService(MediaSessionManager::class.java)
-                    val comp = ComponentName(ctx, MediaListener::class.java)
+                    val comp = if (hasAccess()) ComponentName(ctx, MediaListener::class.java) else null
                     if (sessionsListener == null) {
                         val l = MediaSessionManager.OnActiveSessionsChangedListener { list -> track(list ?: emptyList()) }
                         msm.addOnActiveSessionsChangedListener(l, comp, main)
@@ -342,6 +360,7 @@ object Phone : EventChannel.StreamHandler {
                 }
                 x.get("bt_state")?.let { mtcInfo["btState"] = it.toString() }
                 x.get("connect_state")?.let { mtcInfo["connected"] = it.toString() == "1" }
+                x.get("phone_mac")?.let { mtcInfo["mac"] = it.toString() }
                 x.get("connect_avstate")?.let { mtcInfo["audio"] = it.toString() == "1" }
             }
             "com.microntek.btmusic.report" -> {
@@ -500,7 +519,7 @@ object Phone : EventChannel.StreamHandler {
     private fun snapshot(): Map<String, Any?> {
         val sessions = controllers.map { (k, p) -> describe(k, p.first, if (k.startsWith("browser:")) "browser" else "session") }
         return mapOf(
-            "access" to hasAccess(),
+            "access" to (hasAccess() || ctx.checkSelfPermission("android.permission.MEDIA_CONTENT_CONTROL") == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "sessions" to sessions,
             "browsers" to browserServices(),
             "browser" to mapOf("app" to browserApp, "state" to browserState),

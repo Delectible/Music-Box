@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_info.dart';
+import '../core/backup.dart';
 import '../core/updater.dart';
 import '../core/scope.dart';
 import '../core/levelling.dart';
@@ -355,8 +359,19 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Rescan the library'),
                   onTap: () => scope.library.load(ask: true),
                 ),
+                const _Section('Car Bluetooth'),
+                _Switch(
+                  icon: Icons.bluetooth_audio_rounded,
+                  title: 'Phone over the car\'s Bluetooth',
+                  subtitle:
+                      'Shows and controls what the phone plays through the head unit, like Roadie\'s own music',
+                  value: s.carBluetooth,
+                  onChanged: (v) => s.carBluetooth = v,
+                ),
                 const _Section('Get music'),
                 const DownloadOptions(),
+                const _Section('Backup'),
+                const _BackupTiles(),
                 const _Section('About'),
                 const ListTile(
                   leading: Icon(Icons.info_outline_rounded),
@@ -586,5 +601,79 @@ class _Swatch extends StatelessWidget {
         child: child,
       ),
     );
+  }
+}
+
+/// Back up everything (settings, playlists, favourites) to a file that
+/// survives reinstalling, and put it back.
+class _BackupTiles extends StatefulWidget {
+  const _BackupTiles();
+
+  @override
+  State<_BackupTiles> createState() => _BackupTilesState();
+}
+
+class _BackupTilesState extends State<_BackupTiles> {
+  bool _has = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(Backup.exists().then((v) => mounted ? setState(() => _has = v) : null));
+  }
+
+  void _say(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      ListTile(
+        leading: const Icon(Icons.save_rounded),
+        title: const Text('Back up'),
+        subtitle: const Text('Settings, playlists and favourites, to ${Backup.name} in main storage'),
+        onTap: () async {
+          try {
+            final path = await Backup.save();
+            if (mounted) setState(() => _has = true);
+            _say('Saved to $path');
+          } on Object catch (e) {
+            _say('Couldn\'t save: $e');
+          }
+        },
+      ),
+      ListTile(
+        enabled: _has,
+        leading: const Icon(Icons.settings_backup_restore_rounded),
+        title: const Text('Restore'),
+        subtitle: Text(_has ? 'Puts the backup back, then Roadie restarts' : 'No backup found'),
+        onTap: () => restoreBackup(context),
+      ),
+    ],
+  );
+}
+
+/// Restores the backup after asking, then closes Roadie to reload it.
+Future<void> restoreBackup(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Restore the backup?'),
+      content: const Text(
+        'Settings, playlists and favourites go back to the backup. Roadie then closes; open it again.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Restore')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await Backup.restore();
+    await SystemNavigator.pop();
+  } on Object catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Couldn\'t restore: $e')));
+    }
   }
 }

@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'crash_log.dart';
 import 'metadata.dart';
@@ -167,6 +169,7 @@ class PhoneLink extends ChangeNotifier {
 
   Future<void> start() async {
     if (_sub != null) return;
+    await _loadControls();
     final snap = await _call<Map<Object?, Object?>>('snapshot');
     if (snap == null) return; // tests, or not Android
     supported = true;
@@ -288,13 +291,115 @@ class PhoneLink extends ChangeNotifier {
   /// Which way the buttons go for [t].
   PhoneVia controlVia(PhoneTrack? t) => t?.key != null ? t!.via : PhoneVia.keys;
 
+  /// How the buttons reach the phone, picked in the Lab: 'auto', 'session',
+  /// 'avrcp', 'inject', 'keys', or 'service' (a method of the Bluetooth
+  /// app's own service per button, in [serviceControls]).
+  String controlMethod = 'auto';
+  Map<String, String> serviceControls = {};
+
+  Future<void> _loadControls() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      controlMethod = p.getString('btControl') ?? 'auto';
+      final m = p.getString('btServiceControls');
+      if (m != null) serviceControls = (jsonDecode(m) as Map).cast<String, String>();
+    } on Object {
+      // defaults
+    }
+  }
+
+  /// Saves how the buttons reach the phone (from the Lab).
+  Future<void> setControl(String method, [Map<String, String>? service]) async {
+    controlMethod = method;
+    if (service != null) serviceControls = service;
+    notifyListeners();
+    final p = await SharedPreferences.getInstance();
+    await p.setString('btControl', method);
+    await p.setString('btServiceControls', jsonEncode(serviceControls));
+  }
+
+  /// What the last button press did (shown in the Lab).
+  String lastControl = '';
+
   Future<void> _do(String action, {int? ms}) async {
     final t = current;
-    if (t?.key != null) {
+    // The head unit only says playing or not: a toggle becomes play / pause.
+    final a = action == 'toggle' && t?.key == null ? (t?.playing == true ? 'pause' : 'play') : action;
+    if (t?.key != null && (controlMethod == 'auto' || controlMethod == 'session')) {
       await _call<bool>('control', {'app': t!.key, 'action': action, 'ms': ms});
-    } else if (action != 'seek') {
-      await _call<bool>('key', {'action': action});
+      lastControl = 'session: $action';
+      return;
     }
+    if (a == 'seek') return;
+    lastControl = await sendControl(controlMethod, a);
+    notifyListeners();
+  }
+
+  /// One button press by one method; returns what happened. 'auto' tries
+  /// the phone remote, then a key press, then media keys.
+  Future<String> sendControl(String method, String action) async {
+    switch (method) {
+      case 'avrcp':
+        return 'remote: ${await _call<String>('avrcp', {'action': action}) ?? 'unavailable'}';
+      case 'inject':
+        return 'key press: ${await _call<String>('inject', {'action': action}) ?? 'unavailable'}';
+      case 'keys':
+        await _call<bool>('key', {'action': action});
+        return 'media key: sent';
+      case 'service':
+        final spec = serviceControls[action];
+        if (spec == null) return 'service: no method set for $action';
+        final parts = spec.split('|'); // app|service|iface|method
+        if (parts.length < 4) return 'service: bad setting';
+        final key = '${parts[0]}/${parts[1]}';
+        var r = await callService(key, parts[3], const []);
+        if (r == 'not connected') {
+          await bindService(parts[0], parts[1], parts[2].isEmpty ? null : parts[2]);
+          r = await callService(key, parts[3], const []);
+        }
+        return 'service ${parts[3]}: $r';
+      default:
+        final r = await sendControl('avrcp', action);
+        if (r.endsWith('sent')) return r;
+        final k = await sendControl('inject', action);
+        if (k.endsWith('sent')) return '$r · $k';
+        return '$r · $k · ${await sendControl('keys', action)}';
+    }
+  }
+
+  // ---- The Lab (what this head unit allows) ----
+
+  Future<Map<String, Object?>> privileges() async =>
+      ((await _call<Map<Object?, Object?>>('privileges')) ?? const {}).cast<String, Object?>();
+  Future<String> grantListener() async => await _call<String>('grantListener') ?? 'unavailable';
+  Future<Map<String, Object?>> devices() async =>
+      ((await _call<Map<Object?, Object?>>('devices')) ?? const {}).cast<String, Object?>();
+  Future<String> connectDevice(String address, bool on) async =>
+      await _call<String>('connectDevice', {'address': address, 'on': on}) ?? 'unavailable';
+  Future<String> setAdapter(bool on) async => await _call<String>('adapter', {'on': on}) ?? 'unavailable';
+  Future<String> sendBroadcast(String action, Map<String, String> extras) async =>
+      await _call<String>('sendBroadcast', {'action': action, 'extras': extras}) ?? 'unavailable';
+  Future<List<Map<String, Object?>>> services() async =>
+      ((await _call<List<Object?>>('services')) ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map((m) => m.cast<String, Object?>())
+          .toList();
+  Future<String> bindService(String app, String service, String? iface) async =>
+      await _call<String>('bind', {'app': app, 'service': service, 'iface': iface}) ?? 'unavailable';
+  Future<String> callService(String key, String name, List<String> args) async =>
+      await _call<String>('call', {'key': key, 'name': name, 'args': args}) ?? 'unavailable';
+  Future<List<Map<String, Object?>>> screens() async => ((await _call<List<Object?>>('screens')) ?? const [])
+      .whereType<Map<Object?, Object?>>()
+      .map((m) => m.cast<String, Object?>())
+      .toList();
+  Future<String> openScreen(String app, String activity) async =>
+      await _call<String>('openScreen', {'app': app, 'activity': activity}) ?? 'unavailable';
+
+  /// The phone the head unit's Bluetooth reports as connected.
+  ({bool connected, bool audio, String mac})? get headUnitPhone {
+    final b = _broadcast;
+    if (b == null || b['action'] != 'mtc') return null;
+    return (connected: b['connected'] == true, audio: b['audio'] == true, mac: (b['mac'] as String?) ?? '');
   }
 
   Future<void> toggle() => _do('toggle');

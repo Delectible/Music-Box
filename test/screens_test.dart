@@ -466,7 +466,7 @@ void main() {
 
   testWidgets('phone over Bluetooth: playing, and the ways to connect', (tester) async {
     setScreen(tester, car);
-    final a = await _app({});
+    final a = await _app({'carBluetooth': true});
     await tester.pumpWidget(a.widget);
     await _settle(tester);
     final link = PhoneLink.instance;
@@ -498,8 +498,16 @@ void main() {
     link.debugSet(access: false);
     setScreen(tester, car);
     await _settle(tester);
-    expect(find.text('Media sessions'), findsOneWidget);
+    expect(find.text('Bluetooth lab'), findsOneWidget);
     await shot(tester, 'car_phone_setup');
+    await tester.tap(find.text('Bluetooth lab'));
+    await _settle(tester);
+    await shot(tester, 'car_bt_lab');
+    await tester.tap(find.text('Buttons'));
+    await _settle(tester);
+    await shot(tester, 'car_bt_lab_buttons');
+    await tester.pageBack();
+    await _settle(tester);
     link.debugSet(access: false, supported: false);
     a.engine.close();
   });

@@ -344,7 +344,7 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
     if (m['sameSigner'] == false) {
       await bad(
         'This build is signed with a different key from the installed app, so Android would refuse it. '
-        'Uninstall Roadie and install the new APK from the release page instead (your settings will reset).',
+        'One time only: in Settings, Back up; then uninstall Roadie, install the new APK from the release page, and Restore.',
       );
     }
   }

@@ -331,6 +331,24 @@
     keep coming and paused when they stop. The scan now lists the
     Bluetooth app's likely command names first, to find working controls
     next. (0.5.3)
+85. Car Bluetooth mode (Settings > Car Bluetooth, off by default so phones
+    aren't bothered). The phone's song (from the head unit's Bluetooth
+    reports) takes Roadie's mini player while it plays, with the same look
+    and buttons; tap for the phone's full screen player. Hand-over: the
+    phone starting pauses Roadie, Roadie starting pauses the phone. The old
+    list of methods that didn't work is gone; the phone screen shows the
+    connection (phone, audio, what's playing) and opens the Bluetooth lab:
+    Powers (what Roadie is allowed), Buttons (phone remote / key press /
+    media key / Bluetooth app service, try each, "Use this"), Devices
+    (paired devices with their connections, connect / disconnect, Bluetooth
+    on / off, the Bluetooth app's screens opened directly), Services (the
+    Bluetooth and car apps' own services: connect, list and call methods,
+    long-press to make one a button), Signals (song reports, send any
+    broadcast, media sessions) and Sound (whether the phone's sound passes
+    through Android). The sideloaded APK is now signed with Android's public
+    platform test key, so "test-keys" head units grant it system powers;
+    one-time reinstall needed, so Settings has Back up / Restore, offered on
+    first start. (0.6.0)
 
 ## Ideas
 

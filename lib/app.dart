@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'core/backup.dart';
 import 'core/downloads.dart';
 import 'core/phone.dart';
 import 'core/native.dart';
@@ -14,6 +15,7 @@ import 'core/settings.dart';
 import 'core/tag_fixer.dart';
 import 'core/updater.dart';
 import 'core/theme.dart';
+import 'screens/settings_screen.dart' show restoreBackup;
 import 'screens/get_music_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_view.dart';
@@ -131,7 +133,36 @@ class _RoadieAppState extends State<RoadieApp> {
     _bars();
     // The GitHub APK looks for a newer build (does nothing elsewhere).
     unawaited(Updater.instance.start());
-    unawaited(PhoneLink.instance.start());
+    // A fresh install with a backup in main storage (e.g. reinstalled to
+    // change the signature): offer to put it back.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!await Backup.offerOnStart()) return;
+      final c = _nav.currentContext;
+      if (c != null && c.mounted) await restoreBackup(c);
+    });
+    if (widget.settings.carBluetooth) unawaited(PhoneLink.instance.start());
+    // Car Bluetooth mode hands over between the phone and Roadie: the phone
+    // starting pauses Roadie; Roadie starting pauses the phone.
+    var phoneWas = false, roadieWas = widget.player.playing;
+    PhoneLink.instance.addListener(() {
+      if (!widget.settings.carBluetooth) return;
+      final now = PhoneLink.instance.current?.playing ?? false;
+      if (now && !phoneWas && widget.player.playing) unawaited(widget.player.pause());
+      phoneWas = now;
+    });
+    widget.player.addListener(() {
+      final now = widget.player.playing;
+      if (now &&
+          !roadieWas &&
+          widget.settings.carBluetooth &&
+          (PhoneLink.instance.current?.playing ?? false)) {
+        unawaited(PhoneLink.instance.pause());
+      }
+      roadieWas = now;
+    });
+    widget.settings.addListener(() {
+      if (widget.settings.carBluetooth) unawaited(PhoneLink.instance.start());
+    });
     PlayerSheet.opener = (_) {
       final nav = _nav.currentState;
       if (nav == null || widget.player.current == null) return;

@@ -40,6 +40,17 @@ android {
             keyAlias = "roadie"
             keyPassword = "roadie"
         }
+        // Android's own public platform test key. Car head units whose
+        // firmware is signed with Google's test keys ("test-keys" in the
+        // build number) treat an app signed with it as part of the system,
+        // and grant the protected permissions Roadie's Bluetooth mode uses.
+        // Elsewhere it's just another signature. Public, not a secret.
+        create("platform") {
+            storeFile = file("aosp-platform-test.jks")
+            storePassword = "android"
+            keyAlias = "platform"
+            keyPassword = "android"
+        }
         if (uploadKeystore != null) {
             create("upload") {
                 storeFile = file(uploadKeystore)
@@ -52,13 +63,22 @@ android {
 
     // The APK for GitHub Releases updates itself (-Psideload=true adds the
     // install permission); the Play build doesn't carry it.
-    if (project.findProperty("sideload") == "true") {
+    val sideload = project.findProperty("sideload") == "true"
+    if (sideload) {
         sourceSets.getByName("release").manifest.srcFile("src/sideload/AndroidManifest.xml")
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName(if (uploadKeystore != null) "upload" else "test")
+            // The sideloaded APK is platform-signed (see above); the Play
+            // build keeps the upload key.
+            signingConfig = signingConfigs.getByName(
+                when {
+                    sideload -> "platform"
+                    uploadKeystore != null -> "upload"
+                    else -> "test"
+                },
+            )
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

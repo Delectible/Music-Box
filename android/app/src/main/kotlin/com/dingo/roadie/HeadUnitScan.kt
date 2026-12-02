@@ -203,6 +203,15 @@ object HeadUnitScan {
         out
     }
 
+    /** AIDL interfaces in an app's code (classes named ...$Stub). */
+    fun stubs(apk: String?): List<String> {
+        if (apk == null) return emptyList()
+        return dexStrings(apk).filter { it.startsWith("L") && it.endsWith("\$Stub;") }
+            .map { it.removePrefix("L").removeSuffix("\$Stub;").replace('/', '.') }
+            .filter { n -> listOf("android.", "androidx.", "com.android.", "com.google.").none { n.startsWith(it) } }
+            .distinct()
+    }
+
     // ---- Listening -------------------------------------------------------------
 
     fun listen(ctx: Context, on: Boolean) {
