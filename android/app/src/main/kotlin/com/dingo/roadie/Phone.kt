@@ -98,6 +98,9 @@ object Phone : EventChannel.StreamHandler {
                 "bind" -> CarBt.bind(ctx, call.argument<String>("app")!!, call.argument<String>("service")!!, call.argument<String>("iface")) { result.success(it) }
                 "call" -> result.success(CarBt.call(call.argument<String>("key")!!, call.argument<String>("name")!!,
                     call.argument<List<String>>("args") ?: emptyList()))
+                "mtcControl" -> Thread { val r = try { MtcControl.send(ctx, call.argument<String>("action")!!) } catch (e: Throwable) { "error: $e" }; main.post { result.success(r) } }.start()
+                "mtcSearch" -> Thread { val r = try { MtcControl.search(ctx, true) } catch (e: Throwable) { "error: $e" }; main.post { result.success(r) } }.start()
+                "wakePlayer" -> result.success(wakePlayer(activity, call.argument<String>("app")))
                 "screens" -> result.success(CarBt.screens(ctx))
                 "openScreen" -> result.success(CarBt.open(activity, call.argument<String>("app")!!, call.argument<String>("activity")!!))
                 "askBluetooth" -> {
@@ -344,6 +347,15 @@ object Phone : EventChannel.StreamHandler {
     //   com.microntek.bt.report       music_info = "title\nartist\nalbum", bt_state, connect_state
     //   com.microntek.btmusic.report  type = music.title / music.albunm (sic), value
     private val mtcInfo = mutableMapOf<String, Any?>()
+    private val more = linkedMapOf<String, String?>()
+
+    /** "3:25", "1:02:03", or a number (seconds when small, else ms). */
+    private fun timeOf(v: String?): Long? {
+        if (v == null) return null
+        if (Regex("^\\d{1,2}(:\\d{2}){1,2}$").matches(v)) return v.split(':').fold(0L) { a, p -> a * 60 + p.toLong() } * 1000
+        val n = v.toLongOrNull() ?: return null
+        return if (n in 1..36000) n * 1000 else if (n > 36000) n else null
+    }
 
     @Suppress("DEPRECATION")
     private fun mtc(action: String, x: Bundle): Boolean {
@@ -353,6 +365,9 @@ object Phone : EventChannel.StreamHandler {
             "com.microntek.bt.report" -> {
                 x.getString("music_info")?.let { info ->
                     val lines = info.split('\n').map { it.trim() }
+                    if (lines.getOrNull(0) != mtcInfo["title"]) {
+                        mtcInfo.remove("duration"); mtcInfo.remove("position"); mtcInfo.remove("positionAt")
+                    }
                     mtcInfo["title"] = lines.getOrNull(0)?.takeIf { it.isNotEmpty() }
                     mtcInfo["artist"] = lines.getOrNull(1)?.takeIf { it.isNotEmpty() }
                     mtcInfo["album"] = lines.getOrNull(2)?.takeIf { it.isNotEmpty() }
@@ -365,17 +380,29 @@ object Phone : EventChannel.StreamHandler {
             }
             "com.microntek.btmusic.report" -> {
                 val v = x.get("value")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                when (x.getString("type")) {
-                    "music.title" -> { if (mtcInfo["title"] == null) mtcInfo["title"] = v; music = true }
+                val type = x.getString("type") ?: ""
+                when {
+                    type == "music.title" -> { if (mtcInfo["title"] == null) mtcInfo["title"] = v; music = true }
                     else -> music = true
                 }
+                // Everything else it says, kept for the Lab, and any times.
+                if (type.isNotEmpty() && type != "music.title") more[type] = v
+                val t = type.lowercase()
+                timeOf(v)?.let { ms ->
+                    if (Regex("total|dur|len|all").containsMatchIn(t)) mtcInfo["duration"] = ms
+                    else if (Regex("time|pos|cur|progress|elapse").containsMatchIn(t)) {
+                        mtcInfo["position"] = ms; mtcInfo["positionAt"] = now
+                    }
+                }
+                if (Regex("state|status|play").containsMatchIn(t) && v != null) mtcInfo["state"] = v
             }
             else -> return false
         }
         if (music) mtcInfo["at"] = now
         lastBroadcast = mtcInfo.toMap() + mapOf(
             "action" to "mtc",
-            "extras" to "bt_state=${mtcInfo["btState"]} connected=${mtcInfo["connected"]} audio=${mtcInfo["audio"]}",
+            "extras" to "bt_state=${mtcInfo["btState"]} connected=${mtcInfo["connected"]} audio=${mtcInfo["audio"]}" +
+                more.entries.joinToString("") { " ${it.key}=${it.value}" },
         )
         push()
         return true
@@ -477,6 +504,26 @@ object Phone : EventChannel.StreamHandler {
         val i = activity.packageManager.getLaunchIntentForPackage(app) ?: return false
         activity.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return true
+    }
+
+    /**
+     * The head unit only sends the phone's sound to the speakers once its
+     * own Bluetooth music app has been opened: open it for a moment, then
+     * come back to Roadie.
+     */
+    private fun wakePlayer(activity: Activity, app: String?): String {
+        val pkg = app ?: apps().firstOrNull { (it["score"] as Int) == 2 && "${it["app"]} ${it["label"]}".lowercase().contains("music") }?.get("app") as String?
+            ?: apps().firstOrNull { (it["score"] as Int) == 2 }?.get("app") as String?
+            ?: return "no Bluetooth music app found"
+        val open = activity.packageManager.getLaunchIntentForPackage(pkg) ?: return "can't open $pkg"
+        // Audio channel hint for MTC units (ignored elsewhere).
+        try { activity.getSystemService(AudioManager::class.java).setParameters("av_channel_enter=gsm_bt") } catch (e: Throwable) {}
+        activity.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        main.postDelayed({
+            val back = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return@postDelayed
+            activity.startActivity(back.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        }, 1500)
+        return "opened $pkg"
     }
 
     // ---- Bluetooth itself --------------------------------------------------

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,26 +74,35 @@ class PhoneTrack {
     art: m['art'] as String?,
   );
 
-  /// From a track-change broadcast: info only.
-  factory PhoneTrack.fromBroadcast(Map<Object?, Object?> m) => PhoneTrack(
-    key: null,
-    app: '',
-    label: 'Bluetooth',
-    via: PhoneVia.broadcast,
-    title: _s(m['title']),
-    artist: _s(m['artist']),
-    album: _s(m['album']),
-    duration: _ms(m['duration']),
-    position: _ms(m['position']),
-    at: DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0),
-    // The head unit's Bluetooth app repeats its report about once a second
-    // while the phone plays and goes quiet on pause: recent means playing.
-    playing: m['action'] == 'mtc'
-        ? DateTime.now().millisecondsSinceEpoch - ((m['at'] as num?)?.toInt() ?? 0) < 3000
-        : m['playing'] == true,
-    actions: 0,
-    art: null,
-  );
+  /// From a track-change broadcast: info only. [elapsed] is how long it's
+  /// been heard playing, for head units that don't say where it is.
+  factory PhoneTrack.fromBroadcast(Map<Object?, Object?> m, {Duration elapsed = Duration.zero}) {
+    final told = m['position'] is num;
+    final at = DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0);
+    return PhoneTrack(
+      key: null,
+      app: '',
+      label: 'Bluetooth',
+      via: PhoneVia.broadcast,
+      title: _s(m['title']),
+      artist: _s(m['artist']),
+      album: _s(m['album']),
+      duration: _ms(m['duration']),
+      position: told ? _ms(m['position']) : elapsed,
+      at: told
+          ? DateTime.fromMillisecondsSinceEpoch(
+              (m['positionAt'] as num?)?.toInt() ?? at.millisecondsSinceEpoch,
+            )
+          : DateTime.now(),
+      // The head unit's Bluetooth app repeats its report about once a second
+      // while the phone plays and goes quiet on pause: recent means playing.
+      playing: m['action'] == 'mtc'
+          ? DateTime.now().millisecondsSinceEpoch - ((m['at'] as num?)?.toInt() ?? 0) < 3000
+          : m['playing'] == true,
+      actions: 0,
+      art: null,
+    );
+  }
 
   bool get hasInfo => title.isNotEmpty;
 
@@ -139,7 +149,20 @@ class PhoneLink extends ChangeNotifier {
   String? browserApp;
   String browserState = 'off';
   Map<Object?, Object?>? _broadcast;
-  PhoneTrack? get broadcast => _broadcast == null ? null : PhoneTrack.fromBroadcast(_broadcast!);
+  PhoneTrack? get broadcast =>
+      _broadcast == null ? null : PhoneTrack.fromBroadcast(_broadcast!, elapsed: _elapsed);
+
+  /// How long the current broadcast song has been heard playing.
+  Duration _elapsed = Duration.zero;
+  String _elapsedKey = '';
+
+  /// The phone is the one playing (or was last): Roadie's own player
+  /// starting clears it. The mini player follows this.
+  bool phoneActive = false;
+
+  /// The head unit's Bluetooth player has been opened once since Roadie
+  /// started (it only sends the phone's sound out after that).
+  bool _woken = false;
   String broadcastRaw = '';
   Timer? _stale;
   bool _wasPlaying = false;
@@ -225,6 +248,7 @@ class PhoneLink extends ChangeNotifier {
     _autoLink();
     final t = current;
     if (t != null && t.art == null && t.hasInfo) unawaited(_findCover(t));
+    if (t != null && t.playing && t.key != null && !phoneActive) phoneActive = true;
     notifyListeners();
   }
 
@@ -232,12 +256,42 @@ class PhoneLink extends ChangeNotifier {
   void _watchStale() {
     _wasPlaying = broadcast?.playing ?? false;
     _stale ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      final now = broadcast?.playing ?? false;
-      if (now != _wasPlaying) {
-        _wasPlaying = now;
-        notifyListeners();
+      final b = _broadcast;
+      final key = b == null ? '' : '${b['title']}|${b['artist']}';
+      if (key != _elapsedKey) {
+        _elapsedKey = key;
+        _elapsed = Duration.zero;
       }
+      final now = broadcast?.playing ?? false;
+      if (now) _elapsed += const Duration(seconds: 1);
+      final changed = now != _wasPlaying;
+      if (changed) {
+        _wasPlaying = now;
+        if (now) _phoneStarted();
+      }
+      if (now || changed) notifyListeners();
     });
+  }
+
+  void _phoneStarted() {
+    phoneActive = true;
+    // Playing from the phone itself before the head unit's player was
+    // opened: open it for a moment so the sound comes out (only while
+    // Roadie is on screen; it comes straight back).
+    if (!_woken && SchedulerBinding.instance.lifecycleState == AppLifecycleState.resumed) unawaited(wake());
+  }
+
+  /// Roadie's own player started: it's in charge now.
+  void roadieStarted() {
+    if (!phoneActive) return;
+    phoneActive = false;
+    notifyListeners();
+  }
+
+  /// Opens the head unit's Bluetooth player for a moment, then comes back.
+  Future<String> wake() async {
+    _woken = true;
+    return await _call<String>('wakePlayer') ?? 'unavailable';
   }
 
   /// Without notification access, link straight to the Bluetooth app's
@@ -278,8 +332,16 @@ class PhoneLink extends ChangeNotifier {
     final k = _coverKey(t);
     if (_covers.containsKey(k) || t.artist.isEmpty) return;
     _covers[k] = null;
-    final found = await CoverSearch.find(artist: t.artist, album: t.album, title: t.title);
-    if (found == null) return;
+    var found = await CoverSearch.find(artist: t.artist, album: t.album, title: t.title);
+    // The album's name as the phone sends it may not match: the song's.
+    if (found == null && t.album.isNotEmpty) {
+      found = await CoverSearch.find(artist: t.artist, album: '', title: t.title);
+    }
+    if (found == null) {
+      // Maybe offline: try again in a minute.
+      Timer(const Duration(minutes: 1), () => _covers.remove(k));
+      return;
+    }
     final dir = await coverCacheDir();
     final name = k.hashCode.toUnsigned(32).toRadixString(16);
     final path = await saveCover(found.url, File('$dir/phone_$name.jpg'));
@@ -325,6 +387,18 @@ class PhoneLink extends ChangeNotifier {
     final t = current;
     // The head unit only says playing or not: a toggle becomes play / pause.
     final a = action == 'toggle' && t?.key == null ? (t?.playing == true ? 'pause' : 'play') : action;
+    if (a == 'play' || a == 'next' || a == 'previous') phoneActive = true;
+    // First play since Roadie was playing (or ever): the head unit's player
+    // has to be opened for the sound to come out, and it starts it itself.
+    if (a == 'play' && t?.key == null && (!_woken || !(t?.playing ?? false))) {
+      final w = await wake();
+      if (w.startsWith('opened')) {
+        lastControl = 'woke the Bluetooth player';
+        notifyListeners();
+        await Future<void>.delayed(const Duration(milliseconds: 2500));
+        if (broadcast?.playing ?? false) return;
+      }
+    }
     if (t?.key != null && (controlMethod == 'auto' || controlMethod == 'session')) {
       await _call<bool>('control', {'app': t!.key, 'action': action, 'ms': ms});
       lastControl = 'session: $action';
@@ -336,13 +410,16 @@ class PhoneLink extends ChangeNotifier {
   }
 
   /// One button press by one method; returns what happened. 'auto' tries
-  /// the phone remote, then a key press, then media keys.
+  /// the head unit's own Bluetooth service, then the phone remote (key
+  /// presses and media keys would reach Roadie's own player instead).
   Future<String> sendControl(String method, String action) async {
     switch (method) {
       case 'avrcp':
         return 'remote: ${await _call<String>('avrcp', {'action': action}) ?? 'unavailable'}';
       case 'inject':
         return 'key press: ${await _call<String>('inject', {'action': action}) ?? 'unavailable'}';
+      case 'mtc':
+        return 'head unit: ${await _call<String>('mtcControl', {'action': action}) ?? 'unavailable'}';
       case 'keys':
         await _call<bool>('key', {'action': action});
         return 'media key: sent';
@@ -359,11 +436,9 @@ class PhoneLink extends ChangeNotifier {
         }
         return 'service ${parts[3]}: $r';
       default:
-        final r = await sendControl('avrcp', action);
-        if (r.endsWith('sent')) return r;
-        final k = await sendControl('inject', action);
-        if (k.endsWith('sent')) return '$r · $k';
-        return '$r · $k · ${await sendControl('keys', action)}';
+        final m = await sendControl('mtc', action);
+        if (m.endsWith('sent')) return m;
+        return '$m · ${await sendControl('avrcp', action)}';
     }
   }
 
@@ -376,6 +451,9 @@ class PhoneLink extends ChangeNotifier {
       ((await _call<Map<Object?, Object?>>('devices')) ?? const {}).cast<String, Object?>();
   Future<String> connectDevice(String address, bool on) async =>
       await _call<String>('connectDevice', {'address': address, 'on': on}) ?? 'unavailable';
+
+  /// Looks again for the head unit's own Bluetooth music controls.
+  Future<String> findHeadUnitControls() async => await _call<String>('mtcSearch') ?? 'unavailable';
   Future<String> setAdapter(bool on) async => await _call<String>('adapter', {'on': on}) ?? 'unavailable';
   Future<String> sendBroadcast(String action, Map<String, String> extras) async =>
       await _call<String>('sendBroadcast', {'action': action, 'extras': extras}) ?? 'unavailable';

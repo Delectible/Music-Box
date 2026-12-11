@@ -2,9 +2,9 @@
 /// pubspec.yaml's `version:` for every user-visible change.
 class AppInfo {
   static const name = 'Roadie';
-  static const version = '0.6.0';
+  static const version = '0.6.1';
 
   /// Play's "What's new" for this build: one plain-words line.
   static const latest =
-      'Phone screen shows the song playing on your phone through the head unit\'s Bluetooth.';
+      'Car Bluetooth: buttons control the phone, sound starts by itself, and the bar follows what\'s playing.';
 }

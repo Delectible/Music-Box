@@ -315,9 +315,15 @@ class _PlayerState extends State<_Player> {
             ],
           ),
         );
-        // No position reported (the head unit's own Bluetooth): no bar.
+        // No length reported (the head unit's own Bluetooth): how long it's
+        // been playing, no bar.
         final Widget seek = dur == Duration.zero
-            ? const SizedBox(height: 8)
+            ? (pos > Duration.zero
+                  ? Align(
+                      alignment: wide ? Alignment.centerLeft : Alignment.center,
+                      child: Text(clock(pos), style: _figures(cs).copyWith(fontSize: 18)),
+                    )
+                  : const SizedBox(height: 8))
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

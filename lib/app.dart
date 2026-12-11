@@ -152,6 +152,7 @@ class _RoadieAppState extends State<RoadieApp> {
     });
     widget.player.addListener(() {
       final now = widget.player.playing;
+      if (now && !roadieWas) PhoneLink.instance.roadieStarted();
       if (now &&
           !roadieWas &&
           widget.settings.carBluetooth &&

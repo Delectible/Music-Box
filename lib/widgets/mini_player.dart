@@ -26,7 +26,7 @@ class MiniPlayer extends StatelessWidget {
         // and Roadie doesn't, with the same look and buttons.
         final link = PhoneLink.instance;
         final phone = scope.settings.carBluetooth ? link.current : null;
-        if (phone != null && phone.hasInfo && (song == null || (phone.playing && !p.playing))) {
+        if (phone != null && phone.hasInfo && (song == null || (link.phoneActive && !p.playing))) {
           return _PhoneBar(track: phone);
         }
         return AnimatedSize(

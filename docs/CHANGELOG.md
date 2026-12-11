@@ -350,6 +350,18 @@
     one-time reinstall needed, so Settings has Back up / Restore, offered on
     first start. (0.6.0)
 
+86. Car Bluetooth on the head unit: song info works, but the buttons moved
+    Roadie's own music, the sound only came out after opening the head
+    unit's Bluetooth app, no cover or progress, and the bottom bar sometimes
+    showed Roadie's song while the phone played. Now: buttons go to the
+    head unit's Bluetooth service (Roadie finds its play / pause / next /
+    previous methods itself; key presses are no longer used, they reached
+    Roadie); pressing play, or the phone starting, opens the Bluetooth
+    player for a moment and comes straight back; the bar stays on the phone
+    until Roadie plays; elapsed time shown (any time the head unit reports
+    is used); covers fall back to a song search and retry. Lab: "Head unit
+    service" row with Look again / Open the Bluetooth player. (0.6.1)
+
 ## Ideas
 
 - Android Auto / media browser tree so the car's own media UI can browse.

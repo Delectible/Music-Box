@@ -178,8 +178,10 @@ class _Buttons extends StatefulWidget {
 class _ButtonsState extends State<_Buttons> {
   final _link = PhoneLink.instance;
   final _results = <String, String>{};
+  String? _found;
 
   static const methods = {
+    'mtc': ('Head unit service', 'The Bluetooth app\'s own play / next methods, found by Roadie'),
     'avrcp': ('Phone remote', 'What the car\'s own buttons send over Bluetooth'),
     'inject': ('Key press', 'A media key, as if from the steering wheel'),
     'keys': ('Media key', 'Sent to whatever app is playing'),
@@ -202,7 +204,8 @@ class _ButtonsState extends State<_Buttons> {
         children: [
           Text(
             'Play something on the phone, then try each row. When one works, tap "Use this" and Roadie\'s '
-            'buttons go that way. Automatic tries the phone remote, then a key press, then a media key.',
+            'buttons go that way. Automatic tries the head unit service, then the phone remote (key presses '
+            'and media keys usually reach Roadie\'s own player instead).',
             style: _note(context),
           ),
           const SizedBox(height: 12),
@@ -242,6 +245,29 @@ class _ButtonsState extends State<_Buttons> {
                 ],
               ),
               if (_results[m.key] != null) Text(_results[m.key]!, style: _mono),
+              if (m.key == 'mtc') ...[
+                Text('Found: ${_found ?? 'not looked yet'}', style: _note(context)),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () async {
+                        setState(() => _found = 'looking...');
+                        final r = await _link.findHeadUnitControls();
+                        if (mounted) setState(() => _found = r);
+                      },
+                      child: const Text('Look again'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        final r = await _link.wake();
+                        if (mounted) setState(() => _results[m.key] = 'wake: $r');
+                      },
+                      child: const Text('Open the Bluetooth player and come back'),
+                    ),
+                  ],
+                ),
+              ],
               if (m.key == 'service')
                 Text(
                   _link.serviceControls.isEmpty

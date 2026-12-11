@@ -277,6 +277,15 @@ object CarBt {
         } catch (e: Throwable) { "error: $e" }
     }
 
+    /** Zero-argument methods of a connected service (for finding its controls). */
+    fun zeroArgMethods(key: String): List<String> {
+        val obj = bound[key]?.second ?: return emptyList()
+        if (obj is IBinder) return emptyList()
+        return interfaceMethods(obj).filter { it.parameterTypes.isEmpty() }.map { it.name }.distinct()
+    }
+
+    fun isBound(key: String) = bound[key]?.second?.let { it !is IBinder } == true
+
     /** Names of connected services' methods that look like controls, by action. */
     fun serviceControl(action: String, method: String): String {
         val (key, name) = method.split('#', limit = 2).let { it[0] to (it.getOrNull(1) ?: return "bad") }
@@ -300,4 +309,70 @@ object CarBt {
         ctx.startActivity(Intent().setComponent(ComponentName(app, activity)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         "opened"
     } catch (e: Throwable) { "failed: ${e.javaClass.simpleName}" }
+}
+
+/**
+ * Finds the head unit's own Bluetooth music controls: connects to the
+ * services of its Bluetooth apps and looks for methods named like play,
+ * pause, next and previous (the MTC Bluetooth app doesn't take media keys
+ * from other apps; keys go to Roadie's own player instead).
+ */
+object MtcControl {
+    private val names = mapOf(
+        "toggle" to Regex("(?i)^(av|bt|a2dp|music)?(play_?pause|pause_?play|toggle|playorpause)(music)?$"),
+        "play" to Regex("(?i)^(av|bt|a2dp|music)?(play|resume)(music)?$"),
+        "pause" to Regex("(?i)^(av|bt|a2dp|music)?pause(music)?$"),
+        "next" to Regex("(?i)^(av|bt|a2dp|music)?(play)?(next|next_?track|skip_?next)(music)?$"),
+        "previous" to Regex("(?i)^(av|bt|a2dp|music)?(play)?(prev|previous|prev_?track|skip_?prev(ious)?)(music)?$"),
+    )
+    private val found = mutableMapOf<String, Pair<String, String>>() // action -> service key, method
+    private var searched = false
+    var report = "not looked yet"; private set
+
+    @Synchronized
+    fun search(ctx: Context, again: Boolean = false): String {
+        if (searched && !again) return report
+        searched = true
+        found.clear()
+        val lines = mutableListOf<String>()
+        val svcs = try { CarBt.services(ctx) } catch (e: Throwable) { emptyList() }
+        val btApps = svcs.filter { s ->
+            val a = (s["app"] as String).lowercase()
+            a.contains("bt") || a.contains("bluetooth")
+        }
+        for (s in btApps) {
+            val key = s["key"] as String
+            if (!CarBt.isBound(key)) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                Handler(Looper.getMainLooper()).post {
+                    CarBt.bind(ctx, s["app"] as String, s["service"] as String, null) { latch.countDown() }
+                }
+                latch.await(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            val methods = CarBt.zeroArgMethods(key)
+            if (methods.isEmpty()) continue
+            for ((action, re) in names) {
+                if (found.containsKey(action)) continue
+                methods.firstOrNull { re.matches(it) }?.let { found[action] = key to it }
+            }
+            val hits = methods.filter { m -> names.values.any { it.matches(m) } }
+            if (hits.isNotEmpty()) lines += "${key.substringAfterLast('.')}: ${hits.joinToString()}"
+        }
+        report = if (found.isEmpty()) "no Bluetooth music controls found (${btApps.size} services looked at)"
+        else found.entries.joinToString("; ") { (a, v) -> "$a = ${v.first.substringAfterLast('.')}.${v.second}" }
+        return report
+    }
+
+    /** One button press; "sent" when a method ran. */
+    fun send(ctx: Context, action: String): String {
+        search(ctx)
+        // The head unit may only offer a toggle, or only play and pause.
+        val pick = found[action] ?: when (action) {
+            "play", "pause" -> found["toggle"]
+            "toggle" -> found["play"]
+            else -> null
+        } ?: return "none for $action"
+        val r = CarBt.call(pick.first, pick.second, emptyList())
+        return if (r.startsWith("error") || r == "not connected") "${pick.second}: $r" else "${pick.second} sent"
+    }
 }
