@@ -22,7 +22,9 @@ Same workflow as Sisyphus and Darkroom (Delectible/...).
   Releases (`build-<n>`, what the in-app updater installs) and, once the
   `PLAY_SERVICE_ACCOUNT_JSON` secret is set, Play internal testing. Then
   send_later ~20 min, check the run, and PushNotification: version, build,
-  one line of what's new (or the failure).
+  one line of what's new (or the failure). A "push" relayed by the
+  Dingo Digital hub session, quoting Luca word for word, counts the same
+  (owner's go-ahead, 2026-12-23); report the result back to the hub.
 - **"publish"** = Play production: push first if needed, wait for that
   build to reach internal testing, then run `promote-production.yml`
   (build number empty = newest internal; no rebuild).
