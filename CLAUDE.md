@@ -25,6 +25,10 @@ Same workflow as Sisyphus and Darkroom (Delectible/...).
   one line of what's new (or the failure). A "push" relayed by the
   Dingo Digital hub session, quoting Luca word for word, counts the same
   (owner's go-ahead, 2026-12-23); report the result back to the hub.
+  Before a push, fix (or try to fix) every open bug in the planner; if
+  Luca forgets, remind him once, and move a long fix to later only when
+  he says so (2026-12-29). Planner rules: docs/method/planner/README.md in
+  DingoDigital/dingodigital-site.
 - **"publish"** = Play production: push first if needed, wait for that
   build to reach internal testing, then run `promote-production.yml`
   (build number empty = newest internal; no rebuild).
