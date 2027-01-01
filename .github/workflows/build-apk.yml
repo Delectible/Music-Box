@@ -3,7 +3,7 @@ on:
   # Only main builds; work branches are for drafting (run by hand if needed).
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   workflow_dispatch:
 permissions:
   contents: write
